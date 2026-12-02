@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(docker compose ps *)",
+      "Bash(docker compose logs *)",
+      "Bash(docker compose up -d *)",
+      "Bash(docker compose --profile test run --rm test *)",
+      "Bash(docker compose run --rm --no-deps api cargo fmt *)",
+      "Bash(docker compose run --rm --no-deps api cargo clippy *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git branch *)",
+      "Bash(git switch *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(curl -s localhost:3004/*)",
+      "Bash(xcodegen generate *)",
+      "Bash(xcodebuild build *)",
+      "Bash(xcodebuild test *)",
+      "Bash(xcrun simctl list *)",
+      "Bash(xcrun simctl install *)",
+      "Bash(xcrun simctl launch *)",
+      "Bash(swift test *)"
+    ],
+    "ask": [
+      "Bash(git merge *)",
+      "Bash(docker compose down *)",
+      "Bash(docker volume rm *)"
+    ],
+    "deny": [
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(docker compose down -v *)"
+    ]
+  }
+}
