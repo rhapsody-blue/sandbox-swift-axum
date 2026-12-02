@@ -20,7 +20,7 @@ A task management demo with the same CRUD features and a similar (simple) UI as 
 | 0 | Monorepo scaffold, Compose, API skeleton (`/api/health`), OpenAPI contract, Toasty capability checks | Done |
 | 1 | Task CRUD API with Toasty (no authentication) | Done |
 | 2 | SwiftUI CRUD app against the Phase 1 API | Done |
-| 3 | Self-issued authentication (email + password) on both sides, task ownership, admin role | |
+| 3 | Self-issued authentication (email + password) on both sides, task ownership, admin role | Done |
 | 4 | CI, Git hooks, accessibility, docs | |
 | 5 (optional) | Sign in with Apple, passkeys | |
 
@@ -32,13 +32,18 @@ Specs shared with the other sandboxes:
 - Users see only their own tasks; admins see every task. Other users' tasks return 404 like missing ones.
 - Visible texts follow `sandbox-rails-hotwire` ("Create and manage your tasks.", "No tasks yet", "Delete “X”? This action cannot be undone.", "Task not found.", ...).
 
-### Planned authentication (Phase 3)
+### Authentication and authorization
 
 The API issues its own tokens, so Sign in with Apple and passkeys can be added later as extra sign-in methods:
 
-- Tables: `users` (id, display_name, role), `user_identities` (provider, subject, user_id, email; key `(provider, subject)`), `password_credentials` (user_id, argon2id hash), `refresh_tokens` (hashed, rotated, family-revoked on reuse), later `passkey_credentials`.
-- One endpoint per method (`POST /api/auth/password`, later `/api/auth/apple`, `/api/auth/passkey/*`). Each ends in the same `issue_tokens(user_id)`.
-- Task code and authorization (`visible_to`) see only `CurrentUser { id, role }` from the access token, so adding a sign-in method does not touch them.
+- Tables: `users` (id, display_name, role `USER` / `ADMIN`), `user_identities` (key `(provider, subject)`, user_id, email; `provider` is `password` now, `apple` later), `password_credentials` (user_id, argon2id PHC string), `refresh_tokens` (SHA-256 of the token, `family_id`, `expires_at`, `used_at`, `revoked_at`). Later `passkey_credentials`.
+- One endpoint per sign-in method (`POST /api/auth/password`; later `/api/auth/apple`, `/api/auth/passkey/*`). Each ends in the same `auth::tokens::issue_tokens(db, keys, user, family)`.
+- Access token: HS256 JWT, 15 minutes, `sub` = user ID, fixed `iss` / `aud`, signed with `JWT_SECRET`. It carries no role.
+- Refresh token: 32 random bytes (base64url), 30 days, single use. `POST /api/auth/refresh` claims it with a conditional `UPDATE ... WHERE used_at IS NULL` (only one concurrent refresh wins) and issues a new pair in the same family. Presenting a used token again revokes the whole family (reuse detection), so the user signs in again. `POST /api/auth/logout` revokes the family and always returns 204.
+- `auth::CurrentUser { id, role }` is an axum extractor: it verifies the bearer token, then loads the user, so role changes apply to the next request and deleted users are rejected at once. Task code and authorization see only `CurrentUser`, never how the user signed in.
+- `Task::visible_to(db, user)` / `Task::is_visible_to(user)` are the single authorization rule: admins see and change every task; users only their own. Other users' tasks are 404 "Task not found", like missing ones. The owner is set from the token on create; `ownerId` is neither accepted nor returned.
+- 401 bodies follow the Hono backend ("Bearer access token required", "Invalid or expired access token") plus `WWW-Authenticate: Bearer`. A failed sign-in is 401 "Try another email address or password." (the Rails wording) for unknown emails and wrong passwords alike; unknown emails are verified against a dummy hash so timing does not reveal accounts.
+- No sign-up, password reset, or rate limiting (as in the Rails sandboxes, which have no sign-up either). Create users with the `users` binary (README).
 
 ## Runtime and dependencies
 
@@ -50,15 +55,18 @@ The API issues its own tokens, so Sign in with Apple and passkeys can be added l
   - `openapi`: Swagger UI on host port 8082. Its nginx template (`docker/openapi.conf.template`, copied from `sandbox-bun-hono-react-router`) proxies `/api/` to `api:3000`, so the contract's relative `servers.url: /api` works without CORS.
   - `test` (profile `test`): runs `cargo test` with the given arguments against `postgres-test`.
 - The cargo registry, git checkouts, and `api/target` live in named volumes (`cargo_registry`, `cargo_git`, `api_target`), so Linux build artifacts never land in the bind mount.
-- Environment: `PORT`, `LOG_LEVEL` (an `EnvFilter` directive, default `debug` in Compose and `info` otherwise), `DATABASE_URL`, `TEST_DATABASE_URL`.
+- Environment: `PORT`, `LOG_LEVEL` (an `EnvFilter` directive, default `debug` in Compose and `info` otherwise), `DATABASE_URL`, `TEST_DATABASE_URL`, `JWT_SECRET` (at least 32 bytes; Compose sets a development-only default).
 
 ## API structure (`api/`)
 
 - `src/main.rs`: reads `Config`, installs logging, connects to the database, applies pending migrations, and serves `app::router(state)` with graceful shutdown (Ctrl-C / SIGTERM).
 - `src/lib.rs`: the library crate, so integration tests import `api::app` instead of starting a server.
-- `src/app.rs`: `router(AppState)` builds the axum `Router`. Routes are nested under `/api` (`/api/health`, `/api/tasks` from `tasks::routes()`). Unknown routes return JSON `{ "error": "Not Found" }` with 404 (the Hono wording). Middleware: `SetRequestIdLayer` (UUID `X-Request-ID` unless the client sent one), `PropagateRequestIdLayer` (echoes it in the response), and `TraceLayer`.
-- `src/config.rs`: `Config::from_env()` (`PORT`, `LOG_LEVEL`, `DATABASE_URL`).
-- `src/state.rs`: `AppState { db }`. `toasty::Db` is a cheap clone of the pool handle; handlers clone it because Toasty's `exec` takes `&mut`.
+- `src/app.rs`: `router(AppState)` builds the axum `Router`. Routes are nested under `/api` (`/api/health`, `/api/auth` from `auth::routes()`, `/api/tasks` from `tasks::routes()`). Unknown routes return JSON `{ "error": "Not Found" }` with 404 (the Hono wording). Middleware: `SetRequestIdLayer` (UUID `X-Request-ID` unless the client sent one), `PropagateRequestIdLayer` (echoes it in the response), and `TraceLayer`.
+- `src/config.rs`: `Config::from_env()` (`PORT`, `LOG_LEVEL`, `DATABASE_URL`, `JWT_SECRET`).
+- `src/users/`: `model.rs` (`User`, `UserRole`, `UserIdentity`, `PasswordCredential`), `password.rs` (argon2id on the blocking pool, `normalize_email`, length limits), and `mod.rs` (`create_password_user` in one transaction, `find_password_identity`, `email_of`, `set_role`).
+- `src/auth/`: `model.rs` (`RefreshToken`), `tokens.rs` (`TokenKeys`, `issue_tokens`, `TokenResponse` / `UserResponse`), `current_user.rs` (`CurrentUser` extractor), `handlers.rs` (`signInWithPassword`, `refreshTokens`, `signOut`, `getCurrentUser`).
+- `src/bin/users.rs`: `seed` (alice@example.com / bob@example.com with the password `password`, plus the Rails sandboxes' sample tasks; idempotent), `create`, `grant-admin`, `revoke-admin`.
+- `src/state.rs`: `AppState { db, tokens }` (`tokens` is the `Arc<TokenKeys>`). `toasty::Db` is a cheap clone of the pool handle; handlers clone it because Toasty's `exec` takes `&mut`.
 - `src/db.rs`: `models()` (the model set; add new models here), `connect(url)`, the embedded `MIGRATIONS`, and `migrate(&db)`.
 - `src/bin/toasty.rs`: Toasty's migration CLI (`toasty-cli`) configured for `db/`. See Migrations.
 - `src/error.rs`: `AppError` and the JSON error bodies:
@@ -74,14 +82,14 @@ The API issues its own tokens, so Sign in with Apple and passkeys can be added l
   - `handlers.rs`: `list_tasks` (newest first), `get_task`, `create_task` (201), `update_task` (partial; validates the body before looking up the task, as the Hono handler chain does), `delete_task` (204). Path IDs that are not UUIDs are 404 "Task not found", not validation errors.
   - `mod.rs`: `routes()`.
 - `src/logging.rs`: JSON lines to stdout (`tracing-subscriber`). `TraceLayer` writes one INFO line per response with `status` and `latency`, plus the request span (`method`, `path` without the query string, `request_id`). Do not log raw error messages, request bodies, or query strings: they can contain secrets.
-- `tests/`: integration tests. `tests/common/mod.rs` provides `TestApp::new()`, which creates a fresh database (`test_<uuid>`) on the `postgres-test` server, applies the migrations, and wraps `app::router` for `tower::ServiceExt::oneshot` requests (`get`, `post`, `put`, `delete`, `create_task`). Tests therefore run in parallel without cleanup; the databases disappear with the tmpfs container (`docker compose --profile test down`). `TestApp::db` gives direct database access for constraint and error tests.
-- `Cargo.toml` sets `unsafe_code = "forbid"` and clippy `all = warn`. CI-style checks run clippy with `-D warnings`.
+- `tests/`: integration tests. `tests/common/mod.rs` provides `TestApp::new()`, which creates a fresh database (`test_<uuid>`) on the `postgres-test` server, applies the migrations, and creates `TestApp::user` (alice@example.com), and wraps `app::router` for `tower::ServiceExt::oneshot` requests (`get`, `post`, `put`, `delete`, `create_task`) sent with that user's access token. `create_user(email, role)` adds users, `as_user(&user)` switches the caller, and `request_with_token` sends any or no token. `tests/auth.rs` covers the sign-in endpoints and token handling, `tests/authorization.rs` the task scoping. Tests therefore run in parallel without cleanup; the databases disappear with the tmpfs container (`docker compose --profile test down`). `TestApp::db` gives direct database access for constraint and error tests.
+- `Cargo.toml` sets `unsafe_code = "forbid"` and clippy `all = warn`. `argon2` and `blake2` are optimized in dev builds, or each password hash takes seconds in tests. `jsonwebtoken` uses its pure-Rust backend (`rust_crypto`) without default features. CI-style checks run clippy with `-D warnings`.
 
 ## OpenAPI contract
 
 - `openapi/openapi.yaml` is ported from `sandbox-bun-hono-react-router` and edited by hand. Keep it aligned with the handlers. No code generation.
-- Differences from the Hono contract: no authentication yet (bearer auth and 401/403/503 responses come back with the self-issued tokens in Phase 3), `id` is `format: uuid` (a non-UUID id returns 404), and `description` has `maxLength: 2000`.
-- Messages and status codes follow the Hono backend, so the iOS app can talk to either backend until Phase 3.
+- Differences from the Hono contract: the `/auth/*` endpoints (Hono uses Keycloak), no 403 / 503 responses (no policy engine or external identity provider), `id` is `format: uuid` (a non-UUID id returns 404), and `description` has `maxLength: 2000`.
+- Messages and status codes of the task endpoints follow the Hono backend.
 - Validate it with `openapi-spec-validator` (for example in a `python` container) after edits.
 
 ## Toasty
@@ -114,6 +122,7 @@ Toasty (`=0.11.0`, features `postgresql`, `migration`, `jiff`) is the ORM. It is
   3. Restart the API (`cargo watch` does it): `db::migrate` applies pending migrations on startup.
 - Checksums are off (Toasty's default), so editing the generated SQL is allowed. Never edit a migration that has already been applied anywhere; generate a new one.
 - `db::MIGRATIONS` embeds the directory at compile time (`toasty::embed_migrations!("db")`). `MigrationSet::apply` records IDs in `__toasty_migrations` and runs each migration in its own transaction.
+- `0001_add_users_and_auth.sql` first deletes existing tasks (they have no owner, and the NOT NULL `owner_id` cannot be added otherwise; this sandbox has only development data), then adds `users_role` and `user_identities_provider` CHECK constraints and `ON DELETE CASCADE` foreign keys from `tasks`, `user_identities`, `password_credentials`, and `refresh_tokens` to `users`.
 - `0000_create_tasks.sql` adds `tasks_title_length` (1–200 characters), `tasks_description_length` (≤ 2000), `tasks_status`, `tasks_priority`, and `index_tasks_by_created_at` (list order) by hand.
 - Reset the development database by removing the `postgres_data` volume (README). Avoid `docker compose down -v`: it also deletes the cargo caches.
 - Gotcha: table order in generated SQL is not stable between runs. It does not matter for a migration generated once, but do not diff regenerated output.
@@ -126,14 +135,16 @@ Toasty (`=0.11.0`, features `postgresql`, `migration`, `jiff`) is the ORM. It is
 - `Packages/TaskKit/` (iOS 18 / macOS 15, so `swift test` runs on the Mac): everything except views.
   - `TaskItem.swift`: `TaskItem` (the API's task JSON), `TaskStatus` with the shared labels, `CreateTaskRequest`, and `UpdateTaskRequest`, whose `Field<Value>` tells "unchanged" (key omitted) apart from "set to nil" (`description: null` clears it).
   - `JSONCoding.swift`: ISO 8601 dates with milliseconds, as the API sends them.
-  - `APIError.swift`: `validation([ValidationIssue])`, `notFound`, `http(status:message:)`, `transport`, `decoding`, with `userMessage` for the UI.
-  - `TaskAPI.swift`: the protocol (`throws(APIError)`, typed throws). `HTTPTaskAPI` is the URLSession client; `InMemoryTaskAPI` (actor) mirrors the server's rules for previews and UI tests.
+  - `APIError.swift`: `validation([ValidationIssue])`, `unauthorized(message)`, `notFound`, `http(status:message:)`, `transport`, `decoding`, with `userMessage` for the UI.
+  - `HTTPClient.swift`: URLSession JSON requests and the error mapping (400 with issues, 401, 404, others), shared by the API clients.
+  - `TaskAPI.swift`: the protocol (`throws(APIError)`, typed throws). `HTTPTaskAPI` sends the access token from an `AccessTokenProvider`; on 401 it asks for a newer token once and retries, and a second 401 ends the session. `InMemoryTaskAPI` (actor) mirrors the server's rules for previews and UI tests (without ownership).
+  - Authentication: `AuthModels.swift` (`AuthUser`, `TokenResponse`, `StoredSession`), `AuthAPI.swift` (`HTTPAuthAPI`, and `InMemoryAuthAPI` with the development users), `TokenStorage.swift` (`KeychainTokenStorage`: one generic-password item, `AfterFirstUnlockThisDeviceOnly`; `InMemoryTokenStorage`), `TokenVault.swift` (actor: stores the tokens, refreshes 30 s before expiry, one refresh at a time for all callers, ends the session when a refresh gets 401 but keeps it when offline), and `AuthSession.swift` (`@MainActor @Observable` state for the UI: signed in / out, field errors, the "Your session has expired. Please log in again." notice).
   - `TaskValidator.swift`: the same title / description rules and messages as the API, checked before sending. The API stays authoritative: its 400 `issues` are shown per field.
   - View models (`@MainActor @Observable`): `TaskStore` (the shared list, kept in sync after create / update / delete; a 404 on delete counts as deleted), `TaskDetailModel`, `TaskFormModel` (create / edit modes, texts, trimming, field errors).
-  - `Tests/TaskKitTests/`: Swift Testing. `HTTPTaskAPITests` stubs `URLProtocol` (serialized suite, because the stub is global).
-- `TaskManager/`: `TaskManagerApp` picks the API (`-ui-testing-in-memory-api` launch argument → `InMemoryTaskAPI`), `Views/` holds `RootView` (`NavigationStack` over task IDs), `TaskListView`, `TaskDetailView`, `TaskFormView` (sheet), `StatusBadge`, and shared error / delete-confirmation views.
-- UI texts and flows follow `sandbox-rails-hotwire`: list subtitle, empty state, create sheet ("Create a task"), detail with Delete / "Edit task", edit sheet with the status picker, and the "Delete task?" confirmation (also on swipe-to-delete).
-- Accessibility identifiers used by the UI tests: `task_title`, `task_description`, `task_status`, `task_<field>_error`, `form_error`, `task_detail_title`, `task_detail_description`. The status badge reads "Status: <label>"; row delete buttons are labeled "Delete <title>".
+  - `Tests/TaskKitTests/`: Swift Testing. `HTTPTaskAPITests` stubs `URLProtocol` (serialized, and the only suite using the stub, because it is global; HTTP auth tests live there too). `AuthTests` drives `TokenVault` with a hand-moved clock and `AuthSession` with the in-memory APIs.
+- `TaskManager/`: `TaskManagerApp` builds the services (`-ui-testing-in-memory-api` → in-memory auth, task API, and token storage; otherwise HTTP and the Keychain) and refreshes the user (role) at launch. `Views/` holds `RootView` (the sign-in screen, or a `NavigationStack` over task IDs with a fresh `TaskStore` per user), `SignInView`, `TaskListView`, `TaskDetailView`, `TaskFormView` (sheet), `StatusBadge`, and shared error / delete-confirmation views.
+- UI texts and flows follow `sandbox-rails-hotwire`: the login page ("Welcome to Task Manager", "Sign in to create and manage your tasks.", "Log in" / "Logging in…"), the account menu ("Signed in as EMAIL (admin)", "Log out"), list subtitle, empty state, create sheet ("Create a task"), detail with Delete / "Edit task", edit sheet with the status picker, and the "Delete task?" confirmation (also on swipe-to-delete).
+- Accessibility identifiers used by the UI tests: `sign_in_email`, `sign_in_password`, `sign_in_submit`, `sign_in_error`, `sign_in_notice`, `account_menu`, `task_title`, `task_description`, `task_status`, `task_<field>_error`, `form_error`, `task_detail_title`, `task_detail_description`. The status badge reads "Status: <label>"; row delete buttons are labeled "Delete <title>".
 
 ### iOS gotchas
 
@@ -144,4 +155,6 @@ Toasty (`=0.11.0`, features `postgresql`, `migration`, `jiff`) is the ORM. It is
 
 ## Not implemented yet
 
-- Everything after Phase 2 in the roadmap above. In particular the task endpoints are unauthenticated and tasks have no owner until Phase 3.
+- Everything after Phase 3 in the roadmap above.
+- Sign-up, password reset and change, sign-in rate limiting, and cleanup of expired refresh tokens.
+- Task ownership in `InMemoryTaskAPI` (UI tests share one task list across users; the API's scoping is tested in Rust).

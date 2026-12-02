@@ -1,7 +1,8 @@
 import XCTest
 
-/// End-to-end flows through the UI against the in-memory API
-/// (`-ui-testing-in-memory-api`), so no server is needed.
+/// End-to-end flows through the UI against the in-memory APIs
+/// (`-ui-testing-in-memory-api`), so no server is needed. The in-memory auth
+/// API knows the development users (alice@example.com / password).
 @MainActor
 final class TaskFlowUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -20,7 +21,35 @@ final class TaskFlowUITests: XCTestCase {
         app.launch()
     }
 
+    func testSignInErrorsAccountMenuAndLogOut() {
+        XCTAssertTrue(app.staticTexts["Welcome to Task Manager"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Sign in to create and manage your tasks."].exists)
+
+        // Empty fields are reported per field.
+        app.buttons["sign_in_submit"].tap()
+        XCTAssertTrue(app.staticTexts["Email address is required"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Password is required"].exists)
+
+        // A wrong password gets the API's message.
+        enter("alice@example.com", into: app.textFields["sign_in_email"])
+        enter("wrong-password", into: app.secureTextFields["sign_in_password"])
+        app.buttons["sign_in_submit"].tap()
+        XCTAssertTrue(
+            app.staticTexts["Try another email address or password."].waitForExistence(timeout: 5))
+
+        enter("password", into: app.secureTextFields["sign_in_password"], replacing: true)
+        app.buttons["sign_in_submit"].tap()
+        XCTAssertTrue(app.staticTexts["No tasks yet"].waitForExistence(timeout: 5))
+
+        // The account menu shows who is signed in and logs out.
+        app.buttons["account_menu"].tap()
+        XCTAssertTrue(app.staticTexts["Signed in as alice@example.com"].waitForExistence(timeout: 5))
+        app.buttons["Log out"].tap()
+        XCTAssertTrue(app.staticTexts["Welcome to Task Manager"].waitForExistence(timeout: 5))
+    }
+
     func testCreateEditAndDeleteATask() {
+        signIn()
         // Empty list.
         XCTAssertTrue(app.staticTexts["No tasks yet"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Create and manage your tasks."].exists)
@@ -74,6 +103,7 @@ final class TaskFlowUITests: XCTestCase {
     }
 
     func testSwipeToDeleteAsksForConfirmation() {
+        signIn()
         XCTAssertTrue(app.staticTexts["No tasks yet"].waitForExistence(timeout: 5))
         createTask("Remove me")
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -104,6 +134,14 @@ final class TaskFlowUITests: XCTestCase {
 }
 
 extension TaskFlowUITests {
+    /// Signs in as alice@example.com and waits for the task list.
+    private func signIn() {
+        enter("alice@example.com", into: app.textFields["sign_in_email"])
+        enter("password", into: app.secureTextFields["sign_in_password"])
+        app.buttons["sign_in_submit"].tap()
+        XCTAssertTrue(app.navigationBars["Tasks"].waitForExistence(timeout: 5))
+    }
+
     /// The multi-line description field (a text view or text field depending on the iOS version).
     private var descriptionField: XCUIElement {
         let textView = app.textViews["task_description"]

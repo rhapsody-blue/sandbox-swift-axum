@@ -3,10 +3,22 @@
 //! Each `TestApp` gets its own freshly created database on the `postgres-test`
 //! server with every migration applied, so tests run in parallel without
 //! sharing rows. The databases live on tmpfs and disappear with the container.
+//!
+//! Requests are sent as `TestApp::user` (alice@example.com, password
+//! `password`) with a bearer access token; `as_user` switches the caller and
+//! `request_with_token` sends any (or no) `Authorization` header.
 
 #![allow(dead_code)]
 
-use api::{app, db, state::AppState};
+use std::sync::Arc;
+
+use api::{
+    app,
+    auth::TokenKeys,
+    db,
+    state::AppState,
+    users::{self, UserRole},
+};
 use axum::{
     Router,
     body::Body,
@@ -14,13 +26,29 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use serde_json::Value;
+use toasty::stmt::Uuid;
 use tower::ServiceExt;
 
+pub const TEST_SECRET: &[u8] = b"test-only-jwt-secret-0123456789abcdef";
+pub const PASSWORD: &str = "password";
+
+#[derive(Clone)]
 pub struct TestApp {
     pub router: Router,
     pub db: toasty::Db,
+    pub keys: Arc<TokenKeys>,
+    /// The caller of `get` / `post` / `put` / `delete`.
+    pub user: TestUser,
 }
 
+#[derive(Debug, Clone)]
+pub struct TestUser {
+    pub id: Uuid,
+    pub email: String,
+    pub access_token: String,
+}
+
+#[derive(Debug)]
 pub struct TestResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
@@ -52,14 +80,70 @@ impl TestApp {
             .expect("connect to the test database");
         db::migrate(&db).await.expect("migrate the test database");
 
-        Self {
-            router: app::router(AppState { db: db.clone() }),
+        let keys = Arc::new(TokenKeys::from_secret(TEST_SECRET).unwrap());
+        let router = app::router(AppState {
+            db: db.clone(),
+            tokens: keys.clone(),
+        });
+        let mut app = Self {
+            router,
             db,
+            keys,
+            user: TestUser {
+                id: Uuid::nil(),
+                email: String::new(),
+                access_token: String::new(),
+            },
+        };
+        app.user = app.create_user("alice@example.com", UserRole::User).await;
+        app
+    }
+
+    /// Creates a user with the password `PASSWORD` and a valid access token.
+    pub async fn create_user(&self, email: &str, role: UserRole) -> TestUser {
+        let mut db = self.db.clone();
+        let name = email.split('@').next().unwrap();
+        let user = users::create_password_user(&mut db, email, PASSWORD, name, role)
+            .await
+            .expect("create user");
+        TestUser {
+            id: user.id,
+            email: email.to_owned(),
+            access_token: self.access_token_for(user.id),
+        }
+    }
+
+    pub fn access_token_for(&self, user_id: Uuid) -> String {
+        self.keys
+            .sign_access_token(user_id, jiff::Timestamp::now())
+            .unwrap()
+    }
+
+    /// The same app, calling as `user`.
+    pub fn as_user(&self, user: &TestUser) -> Self {
+        Self {
+            user: user.clone(),
+            ..self.clone()
         }
     }
 
     pub async fn request(&self, method: Method, path: &str, body: Option<&str>) -> TestResponse {
-        let builder = Request::builder().method(method).uri(path);
+        let token = self.user.access_token.clone();
+        self.request_with_token(method, path, body, Some(&token))
+            .await
+    }
+
+    pub async fn request_with_token(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&str>,
+        token: Option<&str>,
+    ) -> TestResponse {
+        let mut builder = Request::builder().method(method).uri(path);
+        if let Some(token) = token {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
         let request = match body {
             Some(body) => builder
                 .header(header::CONTENT_TYPE, "application/json")

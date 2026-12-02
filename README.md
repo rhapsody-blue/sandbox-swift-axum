@@ -27,11 +27,45 @@ docker compose up
 | URL | What |
 | --- | --- |
 | <http://localhost:3004/api/health> | API health check |
-| <http://localhost:3004/api/tasks> | Task API (`GET`/`POST` `/api/tasks`, `GET`/`PUT`/`DELETE` `/api/tasks/{id}`) |
+| <http://localhost:3004/api/auth/password> | Sign in (`POST`; also `/api/auth/refresh`, `/api/auth/logout`, `GET /api/auth/me`) |
+| <http://localhost:3004/api/tasks> | Task API (`GET`/`POST` `/api/tasks`, `GET`/`PUT`/`DELETE` `/api/tasks/{id}`), with `Authorization: Bearer <accessToken>` |
 | <http://localhost:8082/> | Swagger UI for `openapi/openapi.yaml` (proxies `/api/` to the API) |
 
 Host ports are chosen so this sandbox can run next to the others: API 3004,
 PostgreSQL 5436, Swagger UI 8082. The API restarts on source changes (`cargo watch`).
+
+## Users
+
+There is no sign-up. Create the development users (alice@example.com and
+bob@example.com, both with the password `password`, local development only)
+and sample tasks:
+
+```sh
+docker compose run --rm api cargo run --bin users -- seed
+```
+
+Create a user, or grant and revoke the admin role (admins see every task):
+
+```sh
+docker compose run --rm api cargo run --bin users -- create carol@example.com 'a long password' Carol
+```
+
+```sh
+docker compose run --rm api cargo run --bin users -- grant-admin alice@example.com
+```
+
+```sh
+docker compose run --rm api cargo run --bin users -- revoke-admin alice@example.com
+```
+
+Sign in with curl:
+
+```sh
+curl -s -X POST localhost:3004/api/auth/password -H 'content-type: application/json' -d '{"email":"alice@example.com","password":"password"}'
+```
+
+Access tokens are signed with `JWT_SECRET`. Compose sets a development-only
+value; set your own in the environment for anything else.
 
 ## API commands
 
@@ -71,7 +105,8 @@ open ios/TaskManager.xcodeproj
 
 Run the `TaskManager` scheme on an iOS simulator. The app calls
 `http://localhost:3004/api` (set in `ios/Config/*.xcconfig`), so start the API
-with `docker compose up` first.
+with `docker compose up` first, seed the users (see Users), and sign in as
+alice@example.com / `password`. The session is kept in the Keychain.
 
 Run all iOS tests (TaskKit unit tests and UI tests) from the command line. Pick
 a simulator from `xcrun simctl list devices available`:
@@ -86,7 +121,7 @@ Run only the TaskKit unit tests (fast, on macOS, no simulator):
 cd ios/Packages/TaskKit && swift test
 ```
 
-The UI tests launch the app with `-ui-testing-in-memory-api`, so they need no API server.
+The UI tests launch the app with `-ui-testing-in-memory-api`, so they need no API server (the in-memory sign-in knows the development users).
 
 ## Database
 

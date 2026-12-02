@@ -6,7 +6,13 @@ use toasty::{Db, ModelSet};
 /// Every model the API uses. The migration CLI (`src/bin/toasty.rs`) diffs
 /// this set against the last snapshot in `db/`.
 pub fn models() -> ModelSet {
-    toasty::models!(crate::tasks::Task)
+    toasty::models!(
+        crate::users::User,
+        crate::users::UserIdentity,
+        crate::users::PasswordCredential,
+        crate::auth::RefreshToken,
+        crate::tasks::Task,
+    )
 }
 
 pub async fn connect(url: &str) -> anyhow::Result<Db> {

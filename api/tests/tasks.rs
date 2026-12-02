@@ -249,6 +249,7 @@ async fn database_check_constraints_back_up_the_validation() {
 
     // Bypass the API's validation: the CHECK constraint still rejects it.
     let result = toasty::create!(Task {
+        owner_id: app.user.id,
         title: "x".repeat(201)
     })
     .exec(&mut db)

@@ -3,6 +3,7 @@ import TaskKit
 
 struct TaskListView: View {
     @Environment(TaskStore.self) private var store
+    @Environment(AuthSession.self) private var session
     @Binding var path: [UUID]
 
     @State private var isCreating = false
@@ -36,6 +37,7 @@ struct TaskListView: View {
         .overlay { overlay }
         .navigationTitle("Tasks")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) { accountMenu }
             ToolbarItem(placement: .primaryAction) {
                 Button("New task", systemImage: "plus") { isCreating = true }
             }
@@ -65,6 +67,22 @@ struct TaskListView: View {
         } message: {
             Text(deleteError ?? "")
         }
+    }
+
+    /// "Signed in as EMAIL (admin)" and Log out, like the web apps' sidebar.
+    private var accountMenu: some View {
+        Menu {
+            if let user = session.user {
+                Section("Signed in as \(user.email ?? user.displayName)\(user.isAdmin ? " (admin)" : "")") {
+                    Button("Log out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                        Task { await session.signOut() }
+                    }
+                }
+            }
+        } label: {
+            Label("Account", systemImage: "person.crop.circle")
+        }
+        .accessibilityIdentifier("account_menu")
     }
 
     @ViewBuilder private var overlay: some View {
@@ -139,4 +157,8 @@ private struct ErrorRow: View {
         TaskListView(path: .constant([]))
     }
     .environment(store)
+    .environment(
+        AuthSession(
+            vault: TokenVault(authAPI: InMemoryAuthAPI(), storage: InMemoryTokenStorage()),
+            restoredUser: InMemoryAuthAPI.developmentAccounts[0].user))
 }

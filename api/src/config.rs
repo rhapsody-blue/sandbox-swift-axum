@@ -6,6 +6,8 @@ pub struct Config {
     pub port: u16,
     pub log_level: String,
     pub database_url: String,
+    /// HS256 key for access tokens (`JWT_SECRET`, at least 32 bytes).
+    pub jwt_secret: String,
 }
 
 impl Config {
@@ -16,10 +18,12 @@ impl Config {
         };
         let log_level = std::env::var("LOG_LEVEL").unwrap_or_else(|_| "info".to_owned());
         let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL must be set")?;
+        let jwt_secret = std::env::var("JWT_SECRET").context("JWT_SECRET must be set")?;
         Ok(Self {
             port,
             log_level,
             database_url,
+            jwt_secret,
         })
     }
 }

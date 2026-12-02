@@ -7,10 +7,16 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.105"
+argon2 = "0.6.0"
 axum = "0.8.9"
+base64 = "0.23.1"
 jiff = { version = "0.2", features = ["serde"] }
+# HS256 only, with the pure-Rust crypto backend (no PEM keys needed).
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
+rand = "0.10.4"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11.3"
 # Toasty is pre-1.0 and has breaking changes between minor releases: keep the
 # exact version and upgrade it deliberately (see AGENTS.md).
 toasty = { version = "=0.11.0", features = ["postgresql", "migration", "jiff"] }
@@ -31,3 +37,11 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Password hashing is deliberately slow; unoptimized it takes seconds per hash
+# and slows down development and tests.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

@@ -12,40 +12,41 @@ use super::{
     response::TaskResponse,
     validation::{parse_create, parse_update},
 };
-use crate::{error::AppError, json::JsonBody, state::AppState};
+use crate::{auth::CurrentUser, error::AppError, json::JsonBody, state::AppState};
 
 const TASK_NOT_FOUND: AppError = AppError::NotFound("Task not found");
 
-/// listTasks: every task, newest first.
+/// listTasks: the tasks visible to the caller, newest first.
 pub async fn list_tasks(
     State(state): State<AppState>,
+    user: CurrentUser,
 ) -> Result<Json<Vec<TaskResponse>>, AppError> {
     let mut db = state.db.clone();
-    let tasks = Task::all()
-        .order_by(Task::fields().created_at().desc())
-        .exec(&mut db)
-        .await?;
+    let tasks = Task::visible_to(&mut db, &user).await?;
     Ok(Json(tasks.iter().map(TaskResponse::from).collect()))
 }
 
 /// getTask
 pub async fn get_task(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Json<TaskResponse>, AppError> {
     let mut db = state.db.clone();
-    let task = load_task(&mut db, &id).await?;
+    let task = load_task(&mut db, &user, &id).await?;
     Ok(Json(TaskResponse::from(&task)))
 }
 
-/// createTask
+/// createTask: the caller becomes the owner.
 pub async fn create_task(
     State(state): State<AppState>,
+    user: CurrentUser,
     JsonBody(body): JsonBody,
 ) -> Result<(StatusCode, Json<TaskResponse>), AppError> {
     let input = parse_create(&body)?;
     let mut db = state.db.clone();
     let task = toasty::create!(Task {
+        owner_id: user.id,
         title: input.title,
         description: input.description,
     })
@@ -58,6 +59,7 @@ pub async fn create_task(
 /// updateTask: a partial update; absent fields stay unchanged.
 pub async fn update_task(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(id): Path<String>,
     JsonBody(body): JsonBody,
 ) -> Result<Json<TaskResponse>, AppError> {
@@ -65,7 +67,7 @@ pub async fn update_task(
     // (the order of the Hono handler chain).
     let input = parse_update(&body)?;
     let mut db = state.db.clone();
-    let mut task = load_task(&mut db, &id).await?;
+    let mut task = load_task(&mut db, &user, &id).await?;
 
     if !input.is_empty() {
         let mut update = task.update();
@@ -87,10 +89,11 @@ pub async fn update_task(
 /// deleteTask
 pub async fn delete_task(
     State(state): State<AppState>,
+    user: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     let mut db = state.db.clone();
-    let task = load_task(&mut db, &id).await?;
+    let task = load_task(&mut db, &user, &id).await?;
     let task_id = task.id;
     task.delete()
         .exec(&mut db)
@@ -100,13 +103,19 @@ pub async fn delete_task(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Loads a task by its path ID. IDs that are not UUIDs are treated like
-/// missing tasks (404), not as validation errors.
-async fn load_task(db: &mut toasty::Db, id: &str) -> Result<Task, AppError> {
+/// Loads a task the caller may see by its path ID. Other users' tasks and IDs
+/// that are not UUIDs are reported like missing tasks (404), so task IDs are
+/// not disclosed and malformed IDs are not validation errors.
+async fn load_task(db: &mut toasty::Db, user: &CurrentUser, id: &str) -> Result<Task, AppError> {
     let id: Uuid = id.parse().map_err(|_| TASK_NOT_FOUND)?;
-    Task::get_by_id(db, &id)
+    let task = Task::get_by_id(db, &id)
         .await
-        .map_err(not_found_or_internal)
+        .map_err(not_found_or_internal)?;
+    if task.is_visible_to(user) {
+        Ok(task)
+    } else {
+        Err(TASK_NOT_FOUND)
+    }
 }
 
 fn not_found_or_internal(error: toasty::Error) -> AppError {

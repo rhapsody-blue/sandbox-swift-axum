@@ -16,6 +16,8 @@ public struct ValidationIssue: Codable, Equatable, Hashable, Sendable {
 public enum APIError: Error, Equatable, Sendable {
     /// 400 with per-field issues.
     case validation([ValidationIssue])
+    /// 401: missing, invalid, or expired credentials, with the API's message.
+    case unauthorized(String?)
     /// 404.
     case notFound
     /// Any other HTTP error status, with the API's `error` message if present.
@@ -30,15 +32,20 @@ public enum APIError: Error, Equatable, Sendable {
         switch self {
         case .transport: true
         case .http(let status, _): status >= 500
-        case .validation, .notFound, .decoding: false
+        case .validation, .unauthorized, .notFound, .decoding: false
         }
     }
+
+    /// Shown on the sign-in screen when the session can no longer be refreshed
+    /// (the wording of sandbox-bun-hono-react-router).
+    public static let sessionExpiredMessage = "Your session has expired. Please log in again."
 
     /// A short message for the UI. Never includes response bodies verbatim
     /// except the API's own `error` text for non-5xx errors.
     public var userMessage: String {
         switch self {
         case .validation: "Please fix the errors below."
+        case .unauthorized(let message): message ?? APIError.sessionExpiredMessage
         case .notFound: "Task not found."
         case .http(let status, let message) where status < 500:
             message ?? "The request failed (HTTP \(status))."

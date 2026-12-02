@@ -4,9 +4,9 @@ use axum::{
     body::Bytes,
     extract::{FromRequest, Request},
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::error::AppError;
+use crate::error::{AppError, ValidationIssue};
 
 /// A request body parsed as untyped JSON. Invalid JSON becomes
 /// `400 { "error": "Malformed JSON in request body" }`; the handler validates
@@ -24,4 +24,10 @@ impl<S: Send + Sync> FromRequest<S> for JsonBody {
             .map(JsonBody)
             .map_err(|_| AppError::MalformedJson)
     }
+}
+
+/// The body as a JSON object, or a validation error for the whole body.
+pub fn as_object(body: &Value) -> Result<&Map<String, Value>, AppError> {
+    body.as_object()
+        .ok_or_else(|| AppError::Validation(vec![ValidationIssue::new("", "Expected an object")]))
 }

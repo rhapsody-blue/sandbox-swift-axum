@@ -4,11 +4,23 @@ info:
   version: 1.0.0
   description: |
     Task API of sandbox-swift-axum. The task endpoints follow the contract of
-    sandbox-bun-hono-react-router. Authentication (self-issued tokens) is added
-    in Phase 3; until then the task endpoints are unauthenticated.
+    sandbox-bun-hono-react-router.
+
+    Authentication uses tokens issued by this API. Sign in with
+    `POST /auth/password` to get a short-lived access token (send it as
+    `Authorization: Bearer <token>`) and a refresh token. Refresh tokens are
+    single use: `POST /auth/refresh` returns a new pair, and presenting a used
+    refresh token again revokes every token of that sign-in.
+
+    Users see only their own tasks; admins see every task. Other users' tasks
+    return 404 like missing ones.
 servers:
   - url: /api
+security:
+  - BearerAuth: []
 tags:
+  - name: auth
+    description: Sign-in and tokens
   - name: tasks
     description: Task operations
 paths:
@@ -16,6 +28,7 @@ paths:
     get:
       operationId: getHealth
       summary: Get API health status
+      security: []
       responses:
         "200":
           description: API is healthy
@@ -23,6 +36,105 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+  /auth/password:
+    post:
+      operationId: signInWithPassword
+      tags:
+        - auth
+      summary: Sign in with an email address and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordSignIn"
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Unknown email address or wrong password ("Try another email address or password.")
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /auth/refresh:
+    post:
+      operationId: refreshTokens
+      tags:
+        - auth
+      summary: Exchange a refresh token for a new token pair
+      description: The refresh token can be used once. Reusing it revokes every token of the same sign-in.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshTokenRequest"
+      responses:
+        "200":
+          description: New tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Unknown, expired, revoked, or reused refresh token ("Invalid or expired refresh token")
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /auth/logout:
+    post:
+      operationId: signOut
+      tags:
+        - auth
+      summary: Revoke a refresh token and every token of the same sign-in
+      description: Returns 204 for unknown tokens too.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshTokenRequest"
+      responses:
+        "204":
+          description: Signed out
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /auth/me:
+    get:
+      operationId: getCurrentUser
+      tags:
+        - auth
+      summary: Get the signed-in user
+      responses:
+        "200":
+          description: The user of the access token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
   /tasks:
     get:
       operationId: listTasks
@@ -38,6 +150,8 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalServerError"
     post:
@@ -60,6 +174,8 @@ paths:
                 $ref: "#/components/schemas/Task"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalServerError"
   /tasks/{id}:
@@ -84,6 +200,8 @@ paths:
                 $ref: "#/components/schemas/Task"
         "404":
           $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalServerError"
     put:
@@ -108,6 +226,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalServerError"
     delete:
@@ -120,9 +240,16 @@ paths:
           description: Task deleted
         "404":
           $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "500":
           $ref: "#/components/responses/InternalServerError"
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
     Health:
       type: object
@@ -204,6 +331,69 @@ components:
           maxLength: 2000
         status:
           $ref: "#/components/schemas/TaskStatus"
+    PasswordSignIn:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          description: Matched without case and surrounding whitespace.
+        password:
+          type: string
+    RefreshTokenRequest:
+      type: object
+      required:
+        - refreshToken
+      properties:
+        refreshToken:
+          type: string
+    TokenResponse:
+      type: object
+      required:
+        - accessToken
+        - refreshToken
+        - tokenType
+        - expiresIn
+        - user
+      properties:
+        accessToken:
+          type: string
+          description: "HS256 JWT. Send as `Authorization: Bearer <accessToken>`."
+        refreshToken:
+          type: string
+          description: Opaque, single use, valid for 30 days.
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          description: Access token lifetime in seconds (900).
+        user:
+          $ref: "#/components/schemas/User"
+    User:
+      type: object
+      required:
+        - id
+        - email
+        - displayName
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type:
+            - string
+            - "null"
+        displayName:
+          type: string
+        role:
+          type: string
+          enum:
+            - USER
+            - ADMIN
     Error:
       type: object
       required:
@@ -241,6 +431,17 @@ components:
             oneOf:
               - $ref: "#/components/schemas/ValidationError"
               - $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing, invalid, or expired access token ("Bearer access token required" / "Invalid or expired access token")
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            const: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     NotFound:
       description: Task not found
       content:

@@ -2,7 +2,7 @@
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -26,6 +26,8 @@ impl ValidationIssue {
 
 #[derive(Debug)]
 pub enum AppError {
+    /// 401 with `WWW-Authenticate: Bearer` and the given message.
+    Unauthorized(&'static str),
     /// 404 with the given message (e.g. "Task not found").
     NotFound(&'static str),
     /// 400 for a body that is not valid JSON.
@@ -67,6 +69,12 @@ fn toasty_error_kind(error: &toasty::Error) -> &'static str {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         match self {
+            Self::Unauthorized(message) => (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer")],
+                Json(json!({ "error": message })),
+            )
+                .into_response(),
             Self::NotFound(message) => {
                 (StatusCode::NOT_FOUND, Json(json!({ "error": message }))).into_response()
             }

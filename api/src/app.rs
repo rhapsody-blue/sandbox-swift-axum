@@ -11,7 +11,7 @@ use tower_http::{
 };
 use tracing::Level;
 
-use crate::{state::AppState, tasks};
+use crate::{auth, state::AppState, tasks};
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
@@ -19,6 +19,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health))
+        .nest("/auth", auth::routes())
         .nest("/tasks", tasks::routes());
 
     Router::new()

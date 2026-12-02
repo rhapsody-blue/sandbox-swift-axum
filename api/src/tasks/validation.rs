@@ -2,10 +2,13 @@
 //! openapi.yaml). Messages follow sandbox-bun-hono-react-router. The CHECK
 //! constraints in `db/migrations/0000_create_tasks.sql` mirror these limits.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::TaskStatus;
-use crate::error::{AppError, ValidationIssue};
+use crate::{
+    error::{AppError, ValidationIssue},
+    json::as_object,
+};
 
 pub const TITLE_MAX_LENGTH: usize = 200;
 pub const DESCRIPTION_MAX_LENGTH: usize = 2000;
@@ -76,11 +79,6 @@ pub fn parse_update(body: &Value) -> Result<UpdateTask, AppError> {
     } else {
         Err(AppError::Validation(issues))
     }
-}
-
-fn as_object(body: &Value) -> Result<&Map<String, Value>, AppError> {
-    body.as_object()
-        .ok_or_else(|| AppError::Validation(vec![ValidationIssue::new("", "Expected an object")]))
 }
 
 /// Trims surrounding whitespace, then checks 1–200 characters.

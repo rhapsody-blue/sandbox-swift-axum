@@ -3,7 +3,8 @@ import Testing
 
 @testable import TaskKit
 
-/// Serves canned responses to an `HTTPTaskAPI` and records its requests.
+/// Serves canned responses to the HTTP clients and records their requests.
+/// `queued` responses are served first, in order; then `stub` for every request.
 final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     struct Stub: Sendable {
         var status: Int
@@ -11,11 +12,13 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     nonisolated(unsafe) static var stub = Stub(status: 200, body: "[]")
+    nonisolated(unsafe) static var queued: [Stub] = []
     nonisolated(unsafe) static var failWith: URLError.Code?
     nonisolated(unsafe) static var requests: [(request: URLRequest, body: String?)] = []
 
     static func reset(status: Int = 200, body: String = "[]") {
         stub = Stub(status: status, body: body)
+        queued = []
         failWith = nil
         requests = []
     }
@@ -44,26 +47,45 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(code))
             return
         }
+        let stub = Self.queued.isEmpty ? Self.stub : Self.queued.removeFirst()
         let response = HTTPURLResponse(
-            url: request.url!, statusCode: Self.stub.status, httpVersion: "HTTP/1.1",
+            url: request.url!, statusCode: stub.status, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(Self.stub.body.utf8))
+        client?.urlProtocol(self, didLoad: Data(stub.body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {}
 }
 
-// Serialized: the stub is global state.
+/// Records how `HTTPTaskAPI` asks for tokens. `replacing` hands out "fresh".
+actor FakeTokens: AccessTokenProvider {
+    private(set) var replaced: [String] = []
+    private(set) var ended = false
+
+    func accessToken() async throws(APIError) -> String { "token" }
+
+    func accessToken(replacing rejected: String) async throws(APIError) -> String {
+        replaced.append(rejected)
+        return "fresh"
+    }
+
+    func endSession() async { ended = true }
+}
+
+// Serialized, and the only suite using the stub: it is global state.
 @Suite(.serialized) struct HTTPTaskAPITests {
-    let api: HTTPTaskAPI = {
+    static let client: HTTPClient = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
-        return HTTPTaskAPI(
+        return HTTPClient(
             baseURL: URL(string: "http://localhost:3004/api")!,
             session: URLSession(configuration: configuration))
     }()
+
+    let tokens = FakeTokens()
+    var api: HTTPTaskAPI { HTTPTaskAPI(client: Self.client, tokens: tokens) }
 
     let id = UUID(uuidString: "01A236B1-364C-7336-9476-A23CA9FDD071")!
     let taskBody = """
@@ -146,5 +168,69 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         #expect(!APIError.http(status: 403, message: nil).isRetryable)
         #expect(!APIError.notFound.isRetryable)
         #expect(!APIError.validation([]).isRetryable)
+    }
+
+    // MARK: - Authentication
+
+    @Test func sendsTheAccessToken() async throws {
+        StubURLProtocol.reset()
+        _ = try await api.listTasks()
+        let request = try #require(StubURLProtocol.requests.first?.request)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer token")
+    }
+
+    @Test func refreshesOnceAfterA401AndRetries() async throws {
+        StubURLProtocol.reset(body: "[]")
+        StubURLProtocol.queued = [.init(status: 401, body: #"{"error":"Invalid or expired access token"}"#)]
+        let tasks = try await api.listTasks()
+
+        #expect(tasks.isEmpty)
+        #expect(await tokens.replaced == ["token"])
+        #expect(await !tokens.ended)
+        let headers = StubURLProtocol.requests.map { $0.request.value(forHTTPHeaderField: "Authorization") }
+        #expect(headers == ["Bearer token", "Bearer fresh"])
+    }
+
+    @Test func aSecond401EndsTheSession() async {
+        StubURLProtocol.reset(status: 401, body: #"{"error":"Invalid or expired access token"}"#)
+        await #expect(throws: APIError.unauthorized("Invalid or expired access token")) {
+            try await api.listTasks()
+        }
+        #expect(await tokens.ended)
+        #expect(StubURLProtocol.requests.count == 2)
+    }
+
+    @Test func authAPISendsCredentialsAndDecodesTokens() async throws {
+        let auth = HTTPAuthAPI(client: Self.client)
+        StubURLProtocol.reset(
+            body: """
+                {"accessToken":"a","refreshToken":"r","tokenType":"Bearer","expiresIn":900,\
+                "user":{"id":"01a236b1-364c-7336-9476-a23ca9fdd071","email":"alice@example.com",\
+                "displayName":"Alice","role":"ADMIN"}}
+                """)
+        let response = try await auth.signIn(email: "alice@example.com", password: "pw")
+        #expect(response.accessToken == "a")
+        #expect(response.user.isAdmin)
+        #expect(response.user.id == id)
+
+        _ = try await auth.refresh(refreshToken: "r")
+        StubURLProtocol.stub = .init(status: 204, body: "")
+        try await auth.signOut(refreshToken: "r2")
+
+        let sent = StubURLProtocol.requests.map {
+            "\($0.request.httpMethod!) \($0.request.url!.path()) \($0.body ?? "-")"
+        }
+        #expect(
+            sent == [
+                #"POST /api/auth/password {"email":"alice@example.com","password":"pw"}"#,
+                #"POST /api/auth/refresh {"refreshToken":"r"}"#,
+                #"POST /api/auth/logout {"refreshToken":"r2"}"#,
+            ])
+        #expect(StubURLProtocol.requests[0].request.value(forHTTPHeaderField: "Authorization") == nil)
+
+        StubURLProtocol.reset(status: 401, body: #"{"error":"Try another email address or password."}"#)
+        await #expect(throws: APIError.unauthorized("Try another email address or password.")) {
+            try await auth.signIn(email: "alice@example.com", password: "wrong")
+        }
     }
 }
