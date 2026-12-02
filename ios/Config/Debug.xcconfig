@@ -1,0 +1,3 @@
+// The local Compose API. In xcconfig files `//` starts a comment, hence `/$()/`.
+// The simulator reaches the Mac's localhost; a physical device does not.
+API_BASE_URL = http:/$()/localhost:3004/api

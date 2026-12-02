@@ -1,0 +1,72 @@
+# XcodeGen spec. TaskManager.xcodeproj is generated from this file and is not
+# committed: run `xcodegen generate` in ios/ after cloning or editing it.
+name: TaskManager
+options:
+  bundleIdPrefix: com.example.sandboxswiftaxum
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  TaskKit:
+    path: Packages/TaskKit
+targets:
+  TaskManager:
+    type: application
+    platform: iOS
+    sources:
+      - TaskManager
+    dependencies:
+      - package: TaskKit
+    configFiles:
+      Debug: Config/Debug.xcconfig
+      Release: Config/Release.xcconfig
+    info:
+      path: TaskManager/Info.plist
+      properties:
+        CFBundleDisplayName: Task Manager
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Read by AppEnvironment; set per configuration in Config/*.xcconfig.
+        APIBaseURL: $(API_BASE_URL)
+        # Allows plain HTTP to localhost only (the local Compose API).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.sandboxswiftaxum.TaskManager
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+  TaskManagerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - TaskManagerUITests
+    dependencies:
+      - target: TaskManager
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.sandboxswiftaxum.TaskManagerUITests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  TaskManager:
+    build:
+      targets:
+        TaskManager: all
+        TaskManagerUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: true
+      targets:
+        - package: TaskKit/TaskKitTests
+        - TaskManagerUITests

@@ -10,7 +10,7 @@
 A task management demo with the same CRUD features and a similar (simple) UI as `sandbox-nextjs`, `sandbox-bun-hono-react-router`, `sandbox-rails-hotwire`, and `sandbox-rails-vuejs-inertia`, built as a monorepo:
 
 - `api/`: Rust API with axum, Toasty (ORM), and PostgreSQL.
-- `ios/`: SwiftUI iOS app (from Phase 2).
+- `ios/`: SwiftUI iOS app (XcodeGen project, local `TaskKit` Swift package).
 - `openapi/openapi.yaml`: the hand-written API contract.
 
 ### Roadmap
@@ -19,7 +19,7 @@ A task management demo with the same CRUD features and a similar (simple) UI as 
 | --- | --- | --- |
 | 0 | Monorepo scaffold, Compose, API skeleton (`/api/health`), OpenAPI contract, Toasty capability checks | Done |
 | 1 | Task CRUD API with Toasty (no authentication) | Done |
-| 2 | SwiftUI CRUD app against the Phase 1 API | |
+| 2 | SwiftUI CRUD app against the Phase 1 API | Done |
 | 3 | Self-issued authentication (email + password) on both sides, task ownership, admin role | |
 | 4 | CI, Git hooks, accessibility, docs | |
 | 5 (optional) | Sign in with Apple, passkeys | |
@@ -119,6 +119,29 @@ Toasty (`=0.11.0`, features `postgresql`, `migration`, `jiff`) is the ORM. It is
 - Gotcha: table order in generated SQL is not stable between runs. It does not matter for a migration generated once, but do not diff regenerated output.
 - Gotcha: `push_schema` fails when the tables exist. The capability tests drop their own prefixed tables first, because the `postgres-test` container outlives a test run while it is up.
 
+## iOS structure (`ios/`)
+
+- Toolchain: Xcode 27, Swift 6 language mode with complete strict concurrency, iOS 18 deployment target. `project.yml` (XcodeGen) is the source of truth; `TaskManager.xcodeproj` and `build/` are gitignored. Run `xcodegen generate` after editing `project.yml` or adding files.
+- `Config/{Debug,Release}.xcconfig`: `API_BASE_URL` (written `http:/$()/...` because `//` starts an xcconfig comment). It reaches the app as the Info.plist key `APIBaseURL`. `NSAllowsLocalNetworking` permits plain HTTP to local hosts only (localhost, `.local`, IP addresses).
+- `Packages/TaskKit/` (iOS 18 / macOS 15, so `swift test` runs on the Mac): everything except views.
+  - `TaskItem.swift`: `TaskItem` (the API's task JSON), `TaskStatus` with the shared labels, `CreateTaskRequest`, and `UpdateTaskRequest`, whose `Field<Value>` tells "unchanged" (key omitted) apart from "set to nil" (`description: null` clears it).
+  - `JSONCoding.swift`: ISO 8601 dates with milliseconds, as the API sends them.
+  - `APIError.swift`: `validation([ValidationIssue])`, `notFound`, `http(status:message:)`, `transport`, `decoding`, with `userMessage` for the UI.
+  - `TaskAPI.swift`: the protocol (`throws(APIError)`, typed throws). `HTTPTaskAPI` is the URLSession client; `InMemoryTaskAPI` (actor) mirrors the server's rules for previews and UI tests.
+  - `TaskValidator.swift`: the same title / description rules and messages as the API, checked before sending. The API stays authoritative: its 400 `issues` are shown per field.
+  - View models (`@MainActor @Observable`): `TaskStore` (the shared list, kept in sync after create / update / delete; a 404 on delete counts as deleted), `TaskDetailModel`, `TaskFormModel` (create / edit modes, texts, trimming, field errors).
+  - `Tests/TaskKitTests/`: Swift Testing. `HTTPTaskAPITests` stubs `URLProtocol` (serialized suite, because the stub is global).
+- `TaskManager/`: `TaskManagerApp` picks the API (`-ui-testing-in-memory-api` launch argument → `InMemoryTaskAPI`), `Views/` holds `RootView` (`NavigationStack` over task IDs), `TaskListView`, `TaskDetailView`, `TaskFormView` (sheet), `StatusBadge`, and shared error / delete-confirmation views.
+- UI texts and flows follow `sandbox-rails-hotwire`: list subtitle, empty state, create sheet ("Create a task"), detail with Delete / "Edit task", edit sheet with the status picker, and the "Delete task?" confirmation (also on swipe-to-delete).
+- Accessibility identifiers used by the UI tests: `task_title`, `task_description`, `task_status`, `task_<field>_error`, `form_error`, `task_detail_title`, `task_detail_description`. The status badge reads "Status: <label>"; row delete buttons are labeled "Delete <title>".
+
+### iOS gotchas
+
+- A multi-line `TextField(axis: .vertical)` hands its last edits to the binding asynchronously. `TaskFormView.submit()` resigns the first responder and yields before reading the model, or a quick tap on Save drops the last typed characters.
+- UI tests launch with `-AppleLanguages (en) -AppleLocale en_US -AppleKeyboards (en_US@sw=QWERTY;hw=Automatic)`: other software keyboards (e.g. Japanese kana) drop or convert typed text. A fresh simulator also shows a "slide to type" tip that swallows keystrokes until dismissed (`dismissKeyboardTip()`).
+- Tapping the center of an empty area in the multi-line field does not focus it. The tests tap near the end of the first line, which also puts the cursor after the existing text before deleting it.
+- The status badge's accessibility label overrides its text, so query `staticTexts["Status: To do"]`, not `"To do"`.
+
 ## Not implemented yet
 
-- Everything after Phase 1 in the roadmap above. In particular the task endpoints are unauthenticated and tasks have no owner until Phase 3.
+- Everything after Phase 2 in the roadmap above. In particular the task endpoints are unauthenticated and tasks have no owner until Phase 3.

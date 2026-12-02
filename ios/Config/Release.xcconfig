@@ -1,0 +1,2 @@
+// There is no deployed API yet. Point this at an HTTPS URL before a release build.
+API_BASE_URL = http:/$()/localhost:3004/api

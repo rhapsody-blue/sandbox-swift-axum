@@ -8,13 +8,13 @@ Rust API (axum, Toasty, PostgreSQL) in one repository.
 | Directory | What |
 | --- | --- |
 | `api/` | Rust API (axum + Toasty + PostgreSQL) |
-| `ios/` | iOS app (SwiftUI). Added in Phase 2 |
+| `ios/` | iOS app (SwiftUI, XcodeGen, local `TaskKit` package) |
 | `openapi/openapi.yaml` | API contract, served by Swagger UI |
 
 ## Requirements
 
 - Docker Desktop (or another Docker Compose-compatible engine). The host needs no Rust toolchain.
-- Xcode (for the iOS app, from Phase 2).
+- Xcode 27 or later with an iOS simulator, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`), for the iOS app.
 
 ## Getting started
 
@@ -56,6 +56,37 @@ Pass cargo test arguments after `test`, for example only the Toasty capability c
 ```sh
 docker compose --profile test run --rm test --test toasty_capabilities -- --nocapture
 ```
+
+## iOS app
+
+Generate the Xcode project (it is not committed), then open it:
+
+```sh
+cd ios && xcodegen generate
+```
+
+```sh
+open ios/TaskManager.xcodeproj
+```
+
+Run the `TaskManager` scheme on an iOS simulator. The app calls
+`http://localhost:3004/api` (set in `ios/Config/*.xcconfig`), so start the API
+with `docker compose up` first.
+
+Run all iOS tests (TaskKit unit tests and UI tests) from the command line. Pick
+a simulator from `xcrun simctl list devices available`:
+
+```sh
+cd ios && xcodebuild test -project TaskManager.xcodeproj -scheme TaskManager -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath build/DerivedData
+```
+
+Run only the TaskKit unit tests (fast, on macOS, no simulator):
+
+```sh
+cd ios/Packages/TaskKit && swift test
+```
+
+The UI tests launch the app with `-ui-testing-in-memory-api`, so they need no API server.
 
 ## Database
 
