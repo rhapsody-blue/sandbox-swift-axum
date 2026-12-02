@@ -27,6 +27,7 @@ docker compose up
 | URL | What |
 | --- | --- |
 | <http://localhost:3004/api/health> | API health check |
+| <http://localhost:3004/api/tasks> | Task API (`GET`/`POST` `/api/tasks`, `GET`/`PUT`/`DELETE` `/api/tasks/{id}`) |
 | <http://localhost:8082/> | Swagger UI for `openapi/openapi.yaml` (proxies `/api/` to the API) |
 
 Host ports are chosen so this sandbox can run next to the others: API 3004,
@@ -54,6 +55,29 @@ Pass cargo test arguments after `test`, for example only the Toasty capability c
 
 ```sh
 docker compose --profile test run --rm test --test toasty_capabilities -- --nocapture
+```
+
+## Database
+
+The API applies pending migrations from `api/db/` on startup. After changing a
+Toasty model, generate the next migration (then add constraints by hand, see
+`AGENTS.md`):
+
+```sh
+docker compose run --rm api cargo run --bin toasty -- migration generate --name <name>
+```
+
+Open `psql` on the development database:
+
+```sh
+docker compose exec postgres psql -U postgres -d sandbox_swift_axum_development
+```
+
+Delete the development data (the `postgres_data` volume) and start over:
+
+```sh
+docker compose down
+docker volume rm sandbox-swift-axum_postgres_data
 ```
 
 After editing `api/Dockerfile.dev`, rebuild the image:

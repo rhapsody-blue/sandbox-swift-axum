@@ -18,7 +18,7 @@ A task management demo with the same CRUD features and a similar (simple) UI as 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 0 | Monorepo scaffold, Compose, API skeleton (`/api/health`), OpenAPI contract, Toasty capability checks | Done |
-| 1 | Task CRUD API with Toasty (no authentication) | |
+| 1 | Task CRUD API with Toasty (no authentication) | Done |
 | 2 | SwiftUI CRUD app against the Phase 1 API | |
 | 3 | Self-issued authentication (email + password) on both sides, task ownership, admin role | |
 | 4 | CI, Git hooks, accessibility, docs | |
@@ -54,19 +54,34 @@ The API issues its own tokens, so Sign in with Apple and passkeys can be added l
 
 ## API structure (`api/`)
 
-- `src/main.rs`: reads `Config`, installs logging, binds the port, serves `app::router()` with graceful shutdown (Ctrl-C / SIGTERM).
+- `src/main.rs`: reads `Config`, installs logging, connects to the database, applies pending migrations, and serves `app::router(state)` with graceful shutdown (Ctrl-C / SIGTERM).
 - `src/lib.rs`: the library crate, so integration tests import `api::app` instead of starting a server.
-- `src/app.rs`: `router()` builds the axum `Router`. Routes are nested under `/api`. Unknown routes return JSON `{ "error": "Not found" }` with 404. Middleware: `SetRequestIdLayer` (UUID `X-Request-ID` unless the client sent one), `PropagateRequestIdLayer` (echoes it in the response), and `TraceLayer`.
-- `src/config.rs`: `Config::from_env()`.
+- `src/app.rs`: `router(AppState)` builds the axum `Router`. Routes are nested under `/api` (`/api/health`, `/api/tasks` from `tasks::routes()`). Unknown routes return JSON `{ "error": "Not Found" }` with 404 (the Hono wording). Middleware: `SetRequestIdLayer` (UUID `X-Request-ID` unless the client sent one), `PropagateRequestIdLayer` (echoes it in the response), and `TraceLayer`.
+- `src/config.rs`: `Config::from_env()` (`PORT`, `LOG_LEVEL`, `DATABASE_URL`).
+- `src/state.rs`: `AppState { db }`. `toasty::Db` is a cheap clone of the pool handle; handlers clone it because Toasty's `exec` takes `&mut`.
+- `src/db.rs`: `models()` (the model set; add new models here), `connect(url)`, the embedded `MIGRATIONS`, and `migrate(&db)`.
+- `src/bin/toasty.rs`: Toasty's migration CLI (`toasty-cli`) configured for `db/`. See Migrations.
+- `src/error.rs`: `AppError` and the JSON error bodies:
+  - `NotFound(message)` → 404 `{ error }` (tasks use "Task not found").
+  - `MalformedJson` → 400 `{ "error": "Malformed JSON in request body" }`.
+  - `Validation(issues)` → 400 `{ "error": "Request validation failed", "issues": [{ path, message }] }`.
+  - `Internal { kind }` → 500 `{ "error": "Internal Server Error" }`. `From<toasty::Error>` maps to it; only a classification (`db.connection_pool`, `db.driver_operation_failed`, ...) is logged as `error_kind`, never the message.
+- `src/json.rs`: `JsonBody` extractor. It parses the body as `serde_json::Value` (any content type) and rejects invalid JSON with `MalformedJson`. Handlers validate the `Value` themselves so every field issue is reported at once and the body is never echoed.
+- `src/tasks/`:
+  - `model.rs`: the Toasty `Task` model plus `TaskStatus` / `TaskPriority` (string-label `Embed` enums in `VARCHAR(20)` columns). `priority` defaults to `MEDIUM` and `due_date` to `NULL`; neither is editable through the API.
+  - `validation.rs`: `parse_create` / `parse_update` turn the JSON `Value` into `CreateTask` / `UpdateTask` or `AppError::Validation`. Unknown keys are ignored (`status` on create too), the title is trimmed and counted in characters (like `char_length`), the description is not trimmed, `description: null` clears it on update only. Messages follow the Hono sandbox ("Title is required", "Title must be 200 characters or fewer", ...). Unit tests live in the module.
+  - `response.rs`: `TaskResponse`, the only serialization of a task (camelCase, explicit fields, so new columns are never exposed implicitly). Timestamps are UTC RFC 3339 with milliseconds (`2026-12-02T12:00:00.123Z`), like `toISOString()` in the JavaScript sandboxes.
+  - `handlers.rs`: `list_tasks` (newest first), `get_task`, `create_task` (201), `update_task` (partial; validates the body before looking up the task, as the Hono handler chain does), `delete_task` (204). Path IDs that are not UUIDs are 404 "Task not found", not validation errors.
+  - `mod.rs`: `routes()`.
 - `src/logging.rs`: JSON lines to stdout (`tracing-subscriber`). `TraceLayer` writes one INFO line per response with `status` and `latency`, plus the request span (`method`, `path` without the query string, `request_id`). Do not log raw error messages, request bodies, or query strings: they can contain secrets.
-- `tests/`: integration tests. They call `api::app::router()` with `tower::ServiceExt::oneshot`.
+- `tests/`: integration tests. `tests/common/mod.rs` provides `TestApp::new()`, which creates a fresh database (`test_<uuid>`) on the `postgres-test` server, applies the migrations, and wraps `app::router` for `tower::ServiceExt::oneshot` requests (`get`, `post`, `put`, `delete`, `create_task`). Tests therefore run in parallel without cleanup; the databases disappear with the tmpfs container (`docker compose --profile test down`). `TestApp::db` gives direct database access for constraint and error tests.
 - `Cargo.toml` sets `unsafe_code = "forbid"` and clippy `all = warn`. CI-style checks run clippy with `-D warnings`.
-- Until Phase 1, cargo warns that `toasty`, `jiff`, `serde`, and `uuid` are unused by the library (only the capability tests use them). The warning goes away when the models land.
 
 ## OpenAPI contract
 
 - `openapi/openapi.yaml` is ported from `sandbox-bun-hono-react-router` and edited by hand. Keep it aligned with the handlers. No code generation.
 - Differences from the Hono contract: no authentication yet (bearer auth and 401/403/503 responses come back with the self-issued tokens in Phase 3), `id` is `format: uuid` (a non-UUID id returns 404), and `description` has `maxLength: 2000`.
+- Messages and status codes follow the Hono backend, so the iOS app can talk to either backend until Phase 3.
 - Validate it with `openapi-spec-validator` (for example in a `python` container) after edits.
 
 ## Toasty
@@ -90,14 +105,20 @@ Toasty (`=0.11.0`, features `postgresql`, `migration`, `jiff`) is the ORM. It is
 | Foreign keys, column defaults | **Not generated.** Toasty emits neither `REFERENCES` nor `DEFAULT` | Hand-edited migrations |
 | Constraint violations | Unique / CHECK violations surface as a generic driver error (`db error: ERROR: duplicate key ...`); there is no typed "unique violation" | Check for conflicts before inserting, treat the error as a fallback 500 / 409 |
 
-Migrations (from Phase 1):
+### Migrations
 
-- Toasty's migration CLI is a library (`toasty-cli`). Phase 1 adds a small `src/bin/toasty.rs` that registers the models and runs `ToastyCli`; `migration generate` diffs the models against the last snapshot and writes `toasty/history.toml`, `toasty/migrations/*.sql`, and `toasty/snapshots/*.toml`.
-- Checksums are off by default, so generated SQL can be edited. Append the foreign keys and CHECK constraints Toasty does not generate to each generated migration, and keep them in sync with the model validation.
-- The API embeds the migrations with `toasty::embed_migrations!()` and applies pending ones on startup with `MigrationSet::apply`.
+- `api/db/` holds `history.toml`, `migrations/NNNN_<name>.sql`, and `snapshots/NNNN_snapshot.toml`. Commit all three.
+- Workflow after changing a model (or adding one to `db::models()`):
+  1. `docker compose run --rm api cargo run --bin toasty -- migration generate --name <name>`. It diffs `db::models()` against the latest snapshot (no database changes) and writes the next migration, snapshot, and history entry. It asks interactively when a drop + add could be a rename.
+  2. Append what Toasty does not generate (CHECK constraints, foreign keys, extra indexes) to the new SQL file, each statement after a `-- #[toasty::breakpoint]` line. Keep CHECK constraints in sync with `src/tasks/validation.rs`.
+  3. Restart the API (`cargo watch` does it): `db::migrate` applies pending migrations on startup.
+- Checksums are off (Toasty's default), so editing the generated SQL is allowed. Never edit a migration that has already been applied anywhere; generate a new one.
+- `db::MIGRATIONS` embeds the directory at compile time (`toasty::embed_migrations!("db")`). `MigrationSet::apply` records IDs in `__toasty_migrations` and runs each migration in its own transaction.
+- `0000_create_tasks.sql` adds `tasks_title_length` (1–200 characters), `tasks_description_length` (≤ 2000), `tasks_status`, `tasks_priority`, and `index_tasks_by_created_at` (list order) by hand.
+- Reset the development database by removing the `postgres_data` volume (README). Avoid `docker compose down -v`: it also deletes the cargo caches.
 - Gotcha: table order in generated SQL is not stable between runs. It does not matter for a migration generated once, but do not diff regenerated output.
 - Gotcha: `push_schema` fails when the tables exist. The capability tests drop their own prefixed tables first, because the `postgres-test` container outlives a test run while it is up.
 
 ## Not implemented yet
 
-- Everything after Phase 0 in the roadmap above.
+- Everything after Phase 1 in the roadmap above. In particular the task endpoints are unauthenticated and tasks have no owner until Phase 3.

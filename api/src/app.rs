@@ -11,15 +11,20 @@ use tower_http::{
 };
 use tracing::Level;
 
+use crate::{state::AppState, tasks};
+
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 /// Builds the application router. Tests call this directly with `tower::ServiceExt::oneshot`.
-pub fn router() -> Router {
-    let api = Router::new().route("/health", get(health));
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/health", get(health))
+        .nest("/tasks", tasks::routes());
 
     Router::new()
         .nest("/api", api)
         .fallback(not_found)
+        .with_state(state)
         .layer(
             // One INFO line per request (on response) carrying the span fields.
             TraceLayer::new_for_http()
@@ -50,5 +55,5 @@ async fn health() -> impl IntoResponse {
 }
 
 async fn not_found() -> impl IntoResponse {
-    (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found" })))
+    (StatusCode::NOT_FOUND, Json(json!({ "error": "Not Found" })))
 }

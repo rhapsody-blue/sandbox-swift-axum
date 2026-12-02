@@ -5,6 +5,7 @@ use anyhow::Context;
 pub struct Config {
     pub port: u16,
     pub log_level: String,
+    pub database_url: String,
 }
 
 impl Config {
@@ -14,6 +15,11 @@ impl Config {
             Err(_) => 3000,
         };
         let log_level = std::env::var("LOG_LEVEL").unwrap_or_else(|_| "info".to_owned());
-        Ok(Self { port, log_level })
+        let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL must be set")?;
+        Ok(Self {
+            port,
+            log_level,
+            database_url,
+        })
     }
 }

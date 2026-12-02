@@ -1,17 +1,20 @@
 use anyhow::Context;
-use api::{app, config::Config, logging};
+use api::{app, config::Config, db, logging, state::AppState};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     logging::init(&config.log_level);
 
+    let db = db::connect(&config.database_url).await?;
+    db::migrate(&db).await?;
+
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port))
         .await
         .with_context(|| format!("failed to bind port {}", config.port))?;
     tracing::info!(message = "server.started", port = config.port);
 
-    axum::serve(listener, app::router())
+    axum::serve(listener, app::router(AppState { db }))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("server error")
