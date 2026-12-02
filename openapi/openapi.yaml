@@ -1,0 +1,255 @@
+openapi: 3.1.0
+info:
+  title: Task API
+  version: 1.0.0
+  description: |
+    Task API of sandbox-swift-axum. The task endpoints follow the contract of
+    sandbox-bun-hono-react-router. Authentication (self-issued tokens) is added
+    in Phase 3; until then the task endpoints are unauthenticated.
+servers:
+  - url: /api
+tags:
+  - name: tasks
+    description: Task operations
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Get API health status
+      responses:
+        "200":
+          description: API is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /tasks:
+    get:
+      operationId: listTasks
+      tags:
+        - tasks
+      summary: Get all tasks
+      responses:
+        "200":
+          description: List of tasks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Task"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    post:
+      operationId: createTask
+      tags:
+        - tasks
+      summary: Create a new task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTask"
+      responses:
+        "201":
+          description: Task created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /tasks/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Task identifier. A value that is not a UUID returns 404.
+        schema:
+          type: string
+    get:
+      operationId: getTask
+      tags:
+        - tasks
+      summary: Get task by ID
+      responses:
+        "200":
+          description: Task details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    put:
+      operationId: updateTask
+      tags:
+        - tasks
+      summary: Update a task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTask"
+      responses:
+        "200":
+          description: Task updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      operationId: deleteTask
+      tags:
+        - tasks
+      summary: Delete a task
+      responses:
+        "204":
+          description: Task deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+components:
+  schemas:
+    Health:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          const: ok
+    Task:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - status
+        - priority
+        - dueDate
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type:
+            - string
+            - "null"
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          type: string
+        dueDate:
+          type:
+            - string
+            - "null"
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TaskStatus:
+      type: string
+      enum:
+        - TODO
+        - IN_PROGRESS
+        - DONE
+    CreateTask:
+      type: object
+      required:
+        - title
+      properties:
+        title:
+          type: string
+          description: Leading and trailing whitespace is removed before validation and storage; the trimmed title must contain 1–200 characters.
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          description: Optional; at most 2000 characters.
+          maxLength: 2000
+    UpdateTask:
+      type: object
+      properties:
+        title:
+          type: string
+          description: Leading and trailing whitespace is removed before validation and storage; the trimmed title must contain 1–200 characters.
+          minLength: 1
+          maxLength: 200
+        description:
+          type:
+            - string
+            - "null"
+          description: Optional; at most 2000 characters.
+          maxLength: 2000
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+    Error:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+    ValidationError:
+      type: object
+      required:
+        - error
+        - issues
+      properties:
+        error:
+          type: string
+        issues:
+          type: array
+          items:
+            type: object
+            required:
+              - path
+              - message
+            properties:
+              path:
+                type: string
+                description: Dot-separated path of the invalid field; empty for the whole body
+              message:
+                type: string
+  responses:
+    BadRequest:
+      description: Request validation failed or the JSON body is malformed
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: "#/components/schemas/ValidationError"
+              - $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Task not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"

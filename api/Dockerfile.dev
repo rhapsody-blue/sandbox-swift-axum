@@ -1,0 +1,7 @@
+# Development and test image for the API. The host needs no Rust toolchain.
+FROM rust:1.100-bookworm
+
+RUN rustup component add rustfmt clippy \
+  && cargo install --locked cargo-watch@8.5.3
+
+WORKDIR /app/api
