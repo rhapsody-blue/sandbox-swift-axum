@@ -87,11 +87,11 @@ The API issues its own tokens, so Sign in with Apple and passkeys can be added l
 
 ## CI and Git hooks
 
-- `.github/workflows/ci.yml` runs on pull requests and pushes to `main`:
+- `.github/workflows/ci.yml` runs only when started by hand (`workflow_dispatch`, "Run workflow" in the Actions tab). The `pull_request` / `push` triggers are commented out in the file; restore them to run CI automatically. Jobs:
   - `api` (Ubuntu): builds `api/Dockerfile.dev`, then the same Compose commands as in development: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and the tests against `postgres-test` with `--locked`.
   - `openapi`: `openapi-spec-validator openapi/openapi.yaml`.
   - `ios` (macOS, the runner's default Xcode): `swift format lint --strict`, `swift test` for TaskKit, `xcodegen generate`, then `xcodebuild test` (unit, UI, and accessibility tests) on the first iPhone simulator of the newest iOS runtime. The result bundle is uploaded when it fails.
-- `.github/dependabot.yml`: weekly updates for Cargo (`/api`, except Toasty, which is pinned and upgraded deliberately), the dev Dockerfile, and GitHub Actions.
+- `.github/dependabot.yml`: Cargo (`/api`, except Toasty, which is pinned and upgraded deliberately), the dev Dockerfile, and GitHub Actions, weekly. Version update PRs are off (`open-pull-requests-limit: 0`); raise the limits to turn them on. Security updates follow the repository's Dependabot settings on GitHub.
 - `.githooks/pre-commit` (enable with `git config core.hooksPath .githooks`): checks the formatting of staged files only: Rust with `cargo fmt --check` in the `api` container (or directly inside a container), Swift with `xcrun swift format lint --strict`. It does not fix files; the README lists the fix commands. Clippy and the tests are left to CI because they are slow.
 - Swift formatting: `ios/.swift-format` (swift-format's defaults with 4-space indentation, 120 columns, and `ReplaceForEachWithForLoop` off). swift-format finds it from any file under `ios/`. Pass paths explicitly (zsh does not split a `$VAR` into several paths).
 

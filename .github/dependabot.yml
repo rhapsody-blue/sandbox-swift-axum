@@ -1,10 +1,13 @@
+# Version update PRs are off for now: `open-pull-requests-limit: 0` stops them
+# (security updates follow the repository's Dependabot settings). Raise the
+# limits (e.g. 10) to turn them back on.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: "/api"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 0
     ignore:
       # Toasty is pre-1.0 and pinned exactly: upgrade it deliberately (AGENTS.md, "Toasty").
       - dependency-name: "toasty"
@@ -13,8 +16,9 @@ updates:
     directory: "/api"
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 0

@@ -125,8 +125,8 @@ The UI tests launch the app with `-ui-testing-in-memory-api`, so they need no AP
 
 ## Code checks
 
-CI (`.github/workflows/ci.yml`) runs on pull requests and pushes to `main`:
-Rust formatting, Clippy, and tests; OpenAPI validation; Swift formatting, the
+CI (`.github/workflows/ci.yml`) runs only when started from the Actions tab
+("Run workflow"); its automatic triggers are commented out. It checks Rust formatting, Clippy, and tests; OpenAPI validation; Swift formatting, the
 TaskKit tests, and the app's unit, UI, and accessibility tests on a simulator.
 
 Enable the pre-commit hook once per clone. It checks the formatting of staged
