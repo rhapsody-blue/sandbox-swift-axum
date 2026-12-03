@@ -34,6 +34,7 @@ struct SignInView: View {
                             .focused($focusedField, equals: .email)
                             .submitLabel(.next)
                             .onSubmit { focusedField = .password }
+                            .accessibilityLabel("Email address")
                             .accessibilityIdentifier("sign_in_email")
                     }
                     field("Password", error: session.fieldErrors["password"]) {
@@ -42,6 +43,7 @@ struct SignInView: View {
                             .focused($focusedField, equals: .password)
                             .submitLabel(.go)
                             .onSubmit(signIn)
+                            .accessibilityLabel("Password")
                             .accessibilityIdentifier("sign_in_password")
                     }
                 }
@@ -61,6 +63,10 @@ struct SignInView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .onAppear { focusedField = .email }
+        .onChange(of: session.errorMessage) { _, message in announce(message) }
+        .onChange(of: session.fieldErrors) { _, errors in
+            announce(errors.isEmpty ? nil : errors.values.sorted().joined(separator: " "))
+        }
     }
 
     private var header: some View {
@@ -85,9 +91,10 @@ struct SignInView: View {
         _ label: String, error: String?, @ViewBuilder content: () -> some View
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            // The field itself carries the label for VoiceOver.
             Text(label)
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             content()
                 .padding(12)
                 .background(.background.secondary, in: .rect(cornerRadius: 10))
@@ -106,6 +113,12 @@ struct SignInView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.red.opacity(0.08), in: .rect(cornerRadius: 10))
+    }
+
+    /// VoiceOver users hear errors that appear away from the focused control.
+    private func announce(_ message: String?) {
+        guard let message else { return }
+        AccessibilityNotification.Announcement(message).post()
     }
 
     private func signIn() {

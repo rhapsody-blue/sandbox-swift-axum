@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: "/api"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    ignore:
+      # Toasty is pre-1.0 and pinned exactly: upgrade it deliberately (AGENTS.md, "Toasty").
+      - dependency-name: "toasty"
+      - dependency-name: "toasty-cli"
+  - package-ecosystem: docker
+    directory: "/api"
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10

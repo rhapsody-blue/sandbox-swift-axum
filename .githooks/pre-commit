@@ -1,0 +1,36 @@
+#!/bin/sh
+# Git pre-commit hook: checks the formatting of staged Rust and Swift files.
+# Enable it once per clone with `git config core.hooksPath .githooks`.
+#
+# - Rust: `cargo fmt --check` in the `api` container (Docker must be running).
+# - Swift: `swift format lint --strict` with ios/.swift-format (needs Xcode).
+#
+# It checks the working tree copies of the staged files. Fix with
+# `docker compose run --rm --no-deps api cargo fmt` or
+# `xcrun swift format format -i <files>`. Skip once with `git commit --no-verify`.
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+rust=$(printf '%s\n' "$staged" | grep -E '^api/.*\.rs$' || true)
+swift=$(printf '%s\n' "$staged" | grep -E '^ios/.*\.swift$' || true)
+status=0
+
+if [ -n "$rust" ]; then
+  echo "pre-commit: cargo fmt --check"
+  if [ -f /.dockerenv ]; then
+    (cd api && cargo fmt --check) || status=1
+  else
+    docker compose run --rm --no-deps -T api cargo fmt --check || status=1
+  fi
+fi
+
+if [ -n "$swift" ]; then
+  echo "pre-commit: swift format lint"
+  # shellcheck disable=SC2086 # one file per word; paths have no spaces
+  xcrun swift format lint --strict $swift || status=1
+fi
+
+if [ "$status" -ne 0 ]; then
+  echo "pre-commit: formatting check failed (see above)." >&2
+fi
+exit "$status"

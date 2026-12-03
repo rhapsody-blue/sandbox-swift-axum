@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The same Docker Compose commands as in development (README, CLAUDE.md).
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Build the development image
+        run: docker compose build api
+
+      - name: Check formatting
+        run: docker compose run --rm --no-deps -T api cargo fmt --check
+
+      - name: Lint
+        run: docker compose run --rm --no-deps -T api cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: docker compose --profile test run --rm -T test --locked
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose --profile test logs --no-color
+
+  openapi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Validate the OpenAPI contract
+        run: pipx run openapi-spec-validator openapi/openapi.yaml
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Show the Xcode version
+        run: xcodebuild -version
+
+      - name: Lint Swift
+        working-directory: ios
+        run: xcrun swift format lint --strict -r TaskManager TaskManagerUITests Packages/TaskKit/Sources Packages/TaskKit/Tests Packages/TaskKit/Package.swift
+
+      - name: TaskKit unit tests (macOS)
+        working-directory: ios/Packages/TaskKit
+        run: swift test
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Unit, UI, and accessibility tests (simulator)
+        working-directory: ios
+        run: |
+          # The first available iPhone on the newest iOS runtime of this runner.
+          device=$(xcrun simctl list --json devices available runtimes | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          runtimes = [r for r in data["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
+          runtimes.sort(key=lambda r: [int(part) for part in r["version"].split(".")], reverse=True)
+          print(next(
+              d["udid"]
+              for r in runtimes
+              for d in data["devices"].get(r["identifier"], [])
+              if d["name"].startswith("iPhone")
+          ))
+          ')
+          echo "Simulator: $device"
+          xcodebuild test \
+            -project TaskManager.xcodeproj \
+            -scheme TaskManager \
+            -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/TestResults.xcresult
+
+      - name: Upload test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-results
+          path: ios/build/TestResults.xcresult
+          retention-days: 7

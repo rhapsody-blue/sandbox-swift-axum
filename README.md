@@ -123,6 +123,31 @@ cd ios/Packages/TaskKit && swift test
 
 The UI tests launch the app with `-ui-testing-in-memory-api`, so they need no API server (the in-memory sign-in knows the development users).
 
+## Code checks
+
+CI (`.github/workflows/ci.yml`) runs on pull requests and pushes to `main`:
+Rust formatting, Clippy, and tests; OpenAPI validation; Swift formatting, the
+TaskKit tests, and the app's unit, UI, and accessibility tests on a simulator.
+
+Enable the pre-commit hook once per clone. It checks the formatting of staged
+Rust files (in the `api` container, so Docker must be running) and Swift files:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Fix Rust formatting:
+
+```sh
+docker compose run --rm --no-deps api cargo fmt
+```
+
+Fix Swift formatting (config: `ios/.swift-format`):
+
+```sh
+cd ios && xcrun swift format format -i -r TaskManager TaskManagerUITests Packages/TaskKit/Sources Packages/TaskKit/Tests Packages/TaskKit/Package.swift
+```
+
 ## Database
 
 The API applies pending migrations from `api/db/` on startup. After changing a

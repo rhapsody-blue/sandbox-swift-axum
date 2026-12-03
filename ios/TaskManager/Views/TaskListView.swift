@@ -99,7 +99,7 @@ struct TaskListView: View {
                     Text("Create a task to get started.")
                 } actions: {
                     Button("Create task") { isCreating = true }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                 }
             }
         }
@@ -114,7 +114,7 @@ private struct TaskRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title)
                     .font(.body.weight(.medium))
-                    .lineLimit(1)
+                    .lineLimit(2)
                 if let description = task.description {
                     Text(description)
                         .font(.caption)
@@ -148,11 +148,12 @@ private struct ErrorRow: View {
 }
 
 #Preview {
-    @Previewable @State var store = TaskStore(api: InMemoryTaskAPI(tasks: [
-        TaskItem(title: "Prepare project proposal", description: "Outline and budget"),
-        TaskItem(title: "Review pull request", status: .inProgress),
-        TaskItem(title: "Book flights", status: .done),
-    ]))
+    @Previewable @State var store = TaskStore(
+        api: InMemoryTaskAPI(tasks: [
+            TaskItem(title: "Prepare project proposal", description: "Outline and budget"),
+            TaskItem(title: "Review pull request", status: .inProgress),
+            TaskItem(title: "Book flights", status: .done),
+        ]))
     NavigationStack {
         TaskListView(path: .constant([]))
     }

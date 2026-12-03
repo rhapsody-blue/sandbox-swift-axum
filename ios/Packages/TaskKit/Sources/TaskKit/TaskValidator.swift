@@ -21,16 +21,18 @@ public enum TaskValidator {
                 issues.append(.init(path: "title", message: "Title is required"))
             } else if trimmed.unicodeScalars.count > titleMaxLength {
                 // The API counts characters as PostgreSQL does (code points).
-                issues.append(.init(
-                    path: "title", message: "Title must be \(titleMaxLength) characters or fewer"))
+                issues.append(
+                    .init(
+                        path: "title", message: "Title must be \(titleMaxLength) characters or fewer"))
             }
         } else if titleRequired {
             issues.append(.init(path: "title", message: "Title is required"))
         }
         if let description, description.unicodeScalars.count > descriptionMaxLength {
-            issues.append(.init(
-                path: "description",
-                message: "Description must be \(descriptionMaxLength) characters or fewer"))
+            issues.append(
+                .init(
+                    path: "description",
+                    message: "Description must be \(descriptionMaxLength) characters or fewer"))
         }
         return issues
     }

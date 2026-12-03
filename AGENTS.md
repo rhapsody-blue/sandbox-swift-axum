@@ -21,7 +21,7 @@ A task management demo with the same CRUD features and a similar (simple) UI as 
 | 1 | Task CRUD API with Toasty (no authentication) | Done |
 | 2 | SwiftUI CRUD app against the Phase 1 API | Done |
 | 3 | Self-issued authentication (email + password) on both sides, task ownership, admin role | Done |
-| 4 | CI, Git hooks, accessibility, docs | |
+| 4 | CI, Git hooks, accessibility, docs | Done |
 | 5 (optional) | Sign in with Apple, passkeys | |
 
 Specs shared with the other sandboxes:
@@ -85,6 +85,16 @@ The API issues its own tokens, so Sign in with Apple and passkeys can be added l
 - `tests/`: integration tests. `tests/common/mod.rs` provides `TestApp::new()`, which creates a fresh database (`test_<uuid>`) on the `postgres-test` server, applies the migrations, and creates `TestApp::user` (alice@example.com), and wraps `app::router` for `tower::ServiceExt::oneshot` requests (`get`, `post`, `put`, `delete`, `create_task`) sent with that user's access token. `create_user(email, role)` adds users, `as_user(&user)` switches the caller, and `request_with_token` sends any or no token. `tests/auth.rs` covers the sign-in endpoints and token handling, `tests/authorization.rs` the task scoping. Tests therefore run in parallel without cleanup; the databases disappear with the tmpfs container (`docker compose --profile test down`). `TestApp::db` gives direct database access for constraint and error tests.
 - `Cargo.toml` sets `unsafe_code = "forbid"` and clippy `all = warn`. `argon2` and `blake2` are optimized in dev builds, or each password hash takes seconds in tests. `jsonwebtoken` uses its pure-Rust backend (`rust_crypto`) without default features. CI-style checks run clippy with `-D warnings`.
 
+## CI and Git hooks
+
+- `.github/workflows/ci.yml` runs on pull requests and pushes to `main`:
+  - `api` (Ubuntu): builds `api/Dockerfile.dev`, then the same Compose commands as in development: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and the tests against `postgres-test` with `--locked`.
+  - `openapi`: `openapi-spec-validator openapi/openapi.yaml`.
+  - `ios` (macOS, the runner's default Xcode): `swift format lint --strict`, `swift test` for TaskKit, `xcodegen generate`, then `xcodebuild test` (unit, UI, and accessibility tests) on the first iPhone simulator of the newest iOS runtime. The result bundle is uploaded when it fails.
+- `.github/dependabot.yml`: weekly updates for Cargo (`/api`, except Toasty, which is pinned and upgraded deliberately), the dev Dockerfile, and GitHub Actions.
+- `.githooks/pre-commit` (enable with `git config core.hooksPath .githooks`): checks the formatting of staged files only: Rust with `cargo fmt --check` in the `api` container (or directly inside a container), Swift with `xcrun swift format lint --strict`. It does not fix files; the README lists the fix commands. Clippy and the tests are left to CI because they are slow.
+- Swift formatting: `ios/.swift-format` (swift-format's defaults with 4-space indentation, 120 columns, and `ReplaceForEachWithForLoop` off). swift-format finds it from any file under `ios/`. Pass paths explicitly (zsh does not split a `$VAR` into several paths).
+
 ## OpenAPI contract
 
 - `openapi/openapi.yaml` is ported from `sandbox-bun-hono-react-router` and edited by hand. Keep it aligned with the handlers. No code generation.
@@ -146,6 +156,13 @@ Toasty (`=0.11.0`, features `postgresql`, `migration`, `jiff`) is the ORM. It is
 - UI texts and flows follow `sandbox-rails-hotwire`: the login page ("Welcome to Task Manager", "Sign in to create and manage your tasks.", "Log in" / "Logging in…"), the account menu ("Signed in as EMAIL (admin)", "Log out"), list subtitle, empty state, create sheet ("Create a task"), detail with Delete / "Edit task", edit sheet with the status picker, and the "Delete task?" confirmation (also on swipe-to-delete).
 - Accessibility identifiers used by the UI tests: `sign_in_email`, `sign_in_password`, `sign_in_submit`, `sign_in_error`, `sign_in_notice`, `account_menu`, `task_title`, `task_description`, `task_status`, `task_<field>_error`, `form_error`, `task_detail_title`, `task_detail_description`. The status badge reads "Status: <label>"; row delete buttons are labeled "Delete <title>".
 
+### Accessibility
+
+- `TaskManagerUITests/AccessibilityAuditUITests.swift` runs Xcode's accessibility audit (`performAccessibilityAudit`: contrast, Dynamic Type, clipping, labels, hit areas) on the sign-in, empty list, list, create, details, and edit screens. A new screen gets an audit there.
+- `isKnownSystemIssue` skips only findings on system UI: "Contrast nearly passed" (the system's secondary label color and default tint), navigation bar titles and toolbar buttons, clipped placeholders of single-line text fields, and the form picker's label. Every other finding fails the test: fix the view instead of extending the list.
+- Fixes the audit drove: no `.secondary` inside section headers (they are already secondary), no small colored text such as a red asterisk, the "* Required field" note in a non-empty section's footer (an empty section's footer fails Dynamic Type), prominent buttons for the empty-state action and Delete (tinted text on a light button fails contrast), and two-line task titles in the list.
+- VoiceOver: text fields carry their own labels ("Email address", "Task name" with the hint "Required"); the visible field labels on the sign-in screen are hidden from VoiceOver to avoid reading them twice. Errors that appear away from the focused control (sign-in errors, form errors) are announced with `AccessibilityNotification.Announcement`. The status badge reads "Status: <label>" and list rows are one combined element.
+
 ### iOS gotchas
 
 - A multi-line `TextField(axis: .vertical)` hands its last edits to the binding asynchronously. `TaskFormView.submit()` resigns the first responder and yields before reading the model, or a quick tap on Save drops the last typed characters.
@@ -155,6 +172,6 @@ Toasty (`=0.11.0`, features `postgresql`, `migration`, `jiff`) is the ORM. It is
 
 ## Not implemented yet
 
-- Everything after Phase 3 in the roadmap above.
+- Everything after Phase 4 in the roadmap above (Phase 5: Sign in with Apple, passkeys).
 - Sign-up, password reset and change, sign-in rate limiting, and cleanup of expired refresh tokens.
 - Task ownership in `InMemoryTaskAPI` (UI tests share one task list across users; the API's scoping is tested in Rust).

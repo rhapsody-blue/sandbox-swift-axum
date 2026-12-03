@@ -31,17 +31,24 @@ struct TaskFormView: View {
                         .focused($focusedField, equals: .title)
                         .submitLabel(.next)
                         .onSubmit { focusedField = .description }
+                        .accessibilityLabel("Task name")
+                        .accessibilityHint("Required")
                         .accessibilityIdentifier("task_title")
                 } header: {
                     VStack(alignment: .leading, spacing: 12) {
+                        // Header text is already secondary; another .secondary fails the contrast audit.
                         Text(model.subtitle)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text("Task name \(Text("*").foregroundStyle(.red))")
+                        // Plain text: a small red asterisk fails the contrast audit.
+                        Text("Task name *")
+                            .accessibilityLabel("Task name, required")
                     }
                     .textCase(nil)
                 } footer: {
-                    fieldError("title")
+                    VStack(alignment: .leading, spacing: 4) {
+                        fieldError("title")
+                        Text("* Required field")
+                    }
                 }
 
                 Section {
@@ -51,9 +58,11 @@ struct TaskFormView: View {
                     )
                     .lineLimit(5...10)
                     .focused($focusedField, equals: .description)
+                    .accessibilityLabel("Description")
+                    .accessibilityHint("Optional")
                     .accessibilityIdentifier("task_description")
                 } header: {
-                    Text("Description \(Text("Optional").foregroundStyle(.secondary).font(.caption2))")
+                    Text("Description (optional)")
                         .textCase(nil)
                 } footer: {
                     fieldError("description")
@@ -72,10 +81,6 @@ struct TaskFormView: View {
                     }
                 }
 
-                Section {
-                } footer: {
-                    Text("\(Text("*").foregroundStyle(.red)) Required field")
-                }
             }
             .navigationTitle(model.navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -86,10 +91,14 @@ struct TaskFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(model.isSaving ? "Saving…" : model.submitLabel, action: submit)
-                    .disabled(model.isSaving)
+                        .disabled(model.isSaving)
                 }
             }
             .interactiveDismissDisabled(model.isSaving)
+            .onChange(of: model.formError) { _, message in announce(message) }
+            .onChange(of: model.fieldErrors) { _, errors in
+                announce(errors.isEmpty ? nil : errors.values.sorted().joined(separator: " "))
+            }
             .onAppear {
                 if !model.isEditing { focusedField = .title }
             }
@@ -114,6 +123,12 @@ struct TaskFormView: View {
         }
     }
 
+    /// VoiceOver users hear errors that appear away from the focused control.
+    private func announce(_ message: String?) {
+        guard let message else { return }
+        AccessibilityNotification.Announcement(message).post()
+    }
+
     @ViewBuilder private func fieldError(_ field: String) -> some View {
         if let message = model.fieldErrors[field] {
             Text(message)
@@ -128,7 +143,8 @@ struct TaskFormView: View {
 }
 
 #Preview("Edit") {
-    TaskFormView(model: TaskFormModel(
-        mode: .edit(TaskItem(title: "Prepare project proposal", description: "Outline")),
-        store: TaskStore(api: InMemoryTaskAPI())))
+    TaskFormView(
+        model: TaskFormModel(
+            mode: .edit(TaskItem(title: "Prepare project proposal", description: "Outline")),
+            store: TaskStore(api: InMemoryTaskAPI())))
 }

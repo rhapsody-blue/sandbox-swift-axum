@@ -71,7 +71,9 @@ struct TaskDetailView: View {
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         pendingDeletion = task
                     }
-                    .buttonStyle(.bordered)
+                    // Prominent: red text on a light button fails the contrast audit.
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
                     .accessibilityLabel("Delete \(task.title)")
                     .disabled(model.isDeleting)
                     Button("Edit task") { isEditing = true }
@@ -87,16 +89,18 @@ struct TaskDetailView: View {
 }
 
 #Preview {
-    @Previewable @State var store = TaskStore(api: InMemoryTaskAPI(tasks: [
-        TaskItem(
-            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
-            title: "Prepare project proposal",
-            description: "Outline, budget, and timeline.",
-            status: .inProgress)
-    ]))
+    @Previewable @State var store = TaskStore(
+        api: InMemoryTaskAPI(tasks: [
+            TaskItem(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+                title: "Prepare project proposal",
+                description: "Outline, budget, and timeline.",
+                status: .inProgress)
+        ]))
     NavigationStack {
-        TaskDetailView(model: TaskDetailModel(
-            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, store: store))
+        TaskDetailView(
+            model: TaskDetailModel(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, store: store))
     }
     .environment(store)
 }

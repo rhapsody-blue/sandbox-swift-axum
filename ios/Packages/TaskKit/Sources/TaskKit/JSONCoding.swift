@@ -28,8 +28,10 @@ public enum JSONCoding {
     }
 
     public static func parseDate(_ text: String) -> Date? {
-        if let date = try? Date(text, strategy: .iso8601.year().month().day()
-            .time(includingFractionalSeconds: true).timeZone(separator: .omitted))
+        if let date = try? Date(
+            text,
+            strategy: .iso8601.year().month().day()
+                .time(includingFractionalSeconds: true).timeZone(separator: .omitted))
         {
             return date
         }
@@ -37,7 +39,8 @@ public enum JSONCoding {
     }
 
     public static func formatDate(_ date: Date) -> String {
-        date.formatted(.iso8601.year().month().day()
-            .time(includingFractionalSeconds: true).timeZone(separator: .omitted))
+        date.formatted(
+            .iso8601.year().month().day()
+                .time(includingFractionalSeconds: true).timeZone(separator: .omitted))
     }
 }
